@@ -508,6 +508,16 @@ table.metrics-table th {
   margin-bottom: 6px;
 }
 
+.results-note {
+  margin: 0 0 14px;
+  font-size: 0.84rem;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 8px 12px;
+}
+
 @media (max-width: 1024px) {
   .page-grid {
     grid-template-columns: 1fr;
