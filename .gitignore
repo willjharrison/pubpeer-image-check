@@ -1,0 +1,6 @@
+.DS_Store
+*.asv
+*.mat
+reports/
+drop_images_here/*
+!drop_images_here/.gitkeep
