@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PubPeer Image Structural Similarity Checker</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>PubPeer Image Structural Similarity Checker</h1>
+      <p>Shift-invariant spatial-frequency similarity with dual controls (100% client-side, images stay in your browser)</p>
+    </div>
+    <a class="gh-link" href="../" id="repoLink">MATLAB &amp; Web Source</a>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <div class="mode-bar">
+        <div class="tabs" role="tablist">
+          <button id="tabSingle" class="tab-btn active" type="button">Single Figure (Crop 2 Regions)</button>
+          <button id="tabDual" class="tab-btn" type="button">Upload 2 Separate Images</button>
+        </div>
+        <div style="font-size: 0.82rem; color: var(--muted);">
+          Same log-spaced raised-cosine SF filter bank &amp; 100-draw controls as the MATLAB repo
+        </div>
+      </div>
+
+      <div id="singleMode">
+        <div class="controls-row">
+          <label class="file-label">
+            Upload Figure
+            <input type="file" id="singleFileInput" accept="image/*" />
+          </label>
+          <button id="btnLoadDefault" type="button">Load Default Example</button>
+          <button id="btnDrawRoi1" type="button" class="roi1-active">Draw Region 1</button>
+          <button id="btnDrawRoi2" type="button">Draw Region 2</button>
+          <button id="btnPan" type="button">Pan</button>
+          <button id="btnZoomIn" type="button">Zoom +</button>
+          <button id="btnZoomOut" type="button">Zoom −</button>
+          <button id="btnResetZoom" type="button">Reset Zoom</button>
+        </div>
+
+        <div class="stage-wrap">
+          <canvas id="roiCanvas"></canvas>
+        </div>
+
+        <div class="hint-bar">
+          <span id="stageHint">Scroll wheel to zoom. Click &amp; drag to draw Region 1 (blue), then Region 2 (orange).</span>
+          <span id="roiStatus">Region 1: not set | Region 2: not set</span>
+        </div>
+      </div>
+
+      <div id="dualMode" style="display: none;">
+        <div class="dual-upload">
+          <label class="drop-zone" id="drop1">
+            <strong>Image 1</strong><br />
+            <span style="font-size:0.83rem;color:var(--muted);">Click or drag &amp; drop an image</span>
+            <input type="file" id="dualFile1" accept="image/*" />
+            <img id="preview1" alt="" style="display:none;" />
+          </label>
+          <label class="drop-zone" id="drop2">
+            <strong>Image 2</strong><br />
+            <span style="font-size:0.83rem;color:var(--muted);">Click or drag &amp; drop an image</span>
+            <input type="file" id="dualFile2" accept="image/*" />
+            <img id="preview2" alt="" style="display:none;" />
+          </label>
+        </div>
+      </div>
+
+      <div class="action-bar">
+        <button id="btnRun" type="button" class="primary" disabled>Run Similarity Analysis (n = 100 Controls)</button>
+        <div class="progress-wrap" id="progressWrap">
+          <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+          <span id="progressText">Running controls…</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" id="reportSection">
+      <div class="report-header">
+        <div class="summary-pills" id="summaryPills"></div>
+        <button id="btnDownloadPng" type="button">Download Report PNG</button>
+      </div>
+
+      <div class="row-images">
+        <div class="img-panel">
+          <h3>ROI 1</h3>
+          <canvas id="cvRoi1"></canvas>
+        </div>
+        <div class="img-panel">
+          <h3>ROI 2</h3>
+          <canvas id="cvRoi2"></canvas>
+        </div>
+        <div class="img-panel">
+          <h3>Overlap Map</h3>
+          <canvas id="cvOverlap"></canvas>
+          <div class="overlap-legend">
+            <span class="swatch"><i style="background:#fff238;"></i>Both White</span>
+            <span class="swatch"><i style="background:#6b0d9e;"></i>Both Dark</span>
+            <span class="swatch"><i style="background:#e02929;"></i>ROI 1 Dark</span>
+            <span class="swatch"><i style="background:#80bde6;"></i>ROI 2 Dark</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="row-charts">
+        <div class="chart-panel">
+          <h3>Example Control Blobs</h3>
+          <div class="examples-stack">
+            <div class="example-box">
+              <div class="lbl match">Match Control (same + contrast + HP noise)</div>
+              <canvas id="cvExMatch"></canvas>
+            </div>
+            <div class="example-box">
+              <div class="lbl nonmatch">Non-Match Control (LP blobs + HP noise)</div>
+              <canvas id="cvExNonMatch"></canvas>
+            </div>
+          </div>
+        </div>
+        <div class="chart-panel">
+          <h3>Whole-Image Similarity (mean ± SD)</h3>
+          <canvas id="cvWholeChart" class="chart-canvas"></canvas>
+        </div>
+        <div class="chart-panel">
+          <h3>Similarity by Spatial Frequency Band</h3>
+          <canvas id="cvSfChart" class="chart-canvas"></canvas>
+        </div>
+      </div>
+
+      <table class="metrics-table">
+        <thead>
+          <tr>
+            <th>Spatial Frequency Band</th>
+            <th>Center Freq (cpi)</th>
+            <th>Candidate</th>
+            <th>Match Ctrl (mean ± SD)</th>
+            <th>Non-Match Ctrl (mean ± SD)</th>
+          </tr>
+        </thead>
+        <tbody id="metricsBody"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
