@@ -47,7 +47,6 @@ const progressText = document.getElementById('progressText');
 const reportSection = document.getElementById('reportSection');
 const summaryPills = document.getElementById('summaryPills');
 const btnDownloadPng = document.getElementById('btnDownloadPng');
-const metricsBody = document.getElementById('metricsBody');
 
 const cvRoi1 = document.getElementById('cvRoi1');
 const cvRoi2 = document.getElementById('cvRoi2');
@@ -339,7 +338,7 @@ function prepChartCanvas(canvas) {
 
 function drawWeightedBarChart(canvas, candWeighted, summary) {
   const { ctx, w, h } = prepChartCanvas(canvas);
-  const pad = { top: 24, right: 14, bottom: 44, left: 44 };
+  const pad = { top: 24, right: 14, bottom: 44, left: 52 };
   const pw = w - pad.left - pad.right;
   const ph = h - pad.top - pad.bottom;
   const yMap = (v) => pad.top + ph * (1 - v / 1.08);
@@ -487,7 +486,7 @@ function drawHeatmap(canvas, advRes, weightMatrix = null) {
 
 function drawOriSfChart(canvas, advRes, summary) {
   const { ctx, w, h } = prepChartCanvas(canvas);
-  const pad = { top: 20, right: 16, bottom: 44, left: 44 };
+  const pad = { top: 42, right: 16, bottom: 44, left: 44 };
   const pw = w - pad.left - pad.right;
   const ph = h - pad.top - pad.bottom;
 
@@ -568,28 +567,35 @@ function drawOriSfChart(canvas, advRes, summary) {
   advRes.bandResults.forEach((b, i) => ctx.fillText(b.centerFreq.toFixed(1), xMap(i), pad.top + ph + 7));
   ctx.fillText('Spatial Frequency Band (cpi)', pad.left + pw / 2, h - 14);
 
-  // Compact top-right legend
-  const leg = [
-    { txt: '0° / 45° / 90° / 135°', col: '#0969da' },
-    { txt: 'Ori-Weighted Cand.', col: '#1f2328' },
+  // Clean 2-row legend strip above the plot (never overlaps curves)
+  const drawLegendRow = (items, y) => {
+    ctx.font = '10px -apple-system, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    const gap = 10;
+    const totalW = items.reduce((acc, it) => acc + 14 + ctx.measureText(it.txt).width + gap, -gap);
+    let x = Math.max(pad.left, pad.left + (pw - totalW) / 2);
+    items.forEach((it) => {
+      ctx.fillStyle = it.col;
+      ctx.fillRect(x, y - 2.5, 10, 5);
+      ctx.fillStyle = '#1f2328';
+      ctx.fillText(it.txt, x + 13, y);
+      x += 13 + ctx.measureText(it.txt).width + gap;
+    });
+  };
+
+  drawLegendRow([
+    { txt: '0°', col: oriColors[0] },
+    { txt: '45°', col: oriColors[1] },
+    { txt: '90°', col: oriColors[2] },
+    { txt: '135°', col: oriColors[3] },
+    { txt: 'Ori-Weighted', col: '#1f2328' },
+  ], 10);
+
+  drawLegendRow([
     { txt: `Match Ctrl (n=${summary.N})`, col: '#1f9e52' },
-    { txt: `Non-Match (n=${summary.N})`, col: '#cc3838' },
-  ];
-  const lx = w - pad.right - 146, ly = pad.top + 4;
-  ctx.fillStyle = 'rgba(255,255,255,0.92)';
-  ctx.strokeStyle = '#d8dee4';
-  ctx.fillRect(lx, ly, 142, 68);
-  ctx.strokeRect(lx, ly, 142, 68);
-  ctx.font = '10px -apple-system, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  leg.forEach((item, idx) => {
-    const yy = ly + 11 + idx * 15;
-    ctx.fillStyle = item.col;
-    ctx.fillRect(lx + 7, yy - 3, 11, 5);
-    ctx.fillStyle = '#1f2328';
-    ctx.fillText(item.txt, lx + 23, yy);
-  });
+    { txt: `Non-Match Ctrl (n=${summary.N})`, col: '#cc3838' },
+  ], 25);
 }
 
 // --- Run & Render ---
@@ -664,20 +670,6 @@ function renderAdvancedReport() {
   drawWeightedBarChart(cvWeightedChart, weightedOverall, summary);
   drawHeatmap(cvHeatmap, advRes, wMat);
   drawOriSfChart(cvOriSfChart, advRes, summary);
-
-  metricsBody.innerHTML = advRes.bandResults.map((b, s) => `
-    <tr>
-      <td>${b.label}</td>
-      <td>${sfWeightsToShow[s].toFixed(2)}</td>
-      <td>${advRes.oriSFMatrix[0][s].toFixed(3)}</td>
-      <td>${advRes.oriSFMatrix[1][s].toFixed(3)}</td>
-      <td>${advRes.oriSFMatrix[2][s].toFixed(3)}</td>
-      <td>${advRes.oriSFMatrix[3][s].toFixed(3)}</td>
-      <td><strong>${advRes.sfOriWeighted[s].toFixed(3)}</strong></td>
-      <td>${summary.match.sfMean[s].toFixed(3)} ± ${summary.match.sfSD[s].toFixed(3)}</td>
-      <td>${summary.nonMatch.sfMean[s].toFixed(3)} ± ${summary.nonMatch.sfSD[s].toFixed(3)}</td>
-    </tr>
-  `).join('');
 }
 
 // --- Download Combined PNG ---
