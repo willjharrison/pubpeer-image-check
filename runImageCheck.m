@@ -43,11 +43,11 @@ function results = runImageCheck(varargin)
         fprintf('\nComparing:\n  1) %s\n  2) %s\n', name1, name2);
     end
 
-    % Main candidate comparison + dual benchmark controls
+    % Main candidate comparison + dual benchmark controls (n=100)
     results = compareImages(im1, im2, opts{:});
     results.ROIs = rois;
 
-    controls = runControls(results, 15);
+    controls = runControls(results, 100);
     results.Controls = controls;
 
     reportPaths = generateReport(results, controls, name1, name2, fullfile(repoDir, 'reports'));

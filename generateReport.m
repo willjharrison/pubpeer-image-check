@@ -1,10 +1,10 @@
 function reportPaths = generateReport(results, controls, name1, name2, outDir)
-% GENERATEREPORT Saves a clean 4-part diagnostic figure and Markdown summary.
+% GENERATEREPORT Saves a clean, non-overlapping diagnostic figure and Markdown summary.
 %
-% Layout:
-%   Row 1: ROI 1 | ROI 2 | Semantic Overlap (Yellow=both white, Purple=both dark,
-%                                            Red=ROI 1 dark, Blue=ROI 2 dark)
-%   Row 2: Whole-Image Similarity (0-1) | SF-Band Similarity (0-1) vs. Controls
+% Layout (explicit normalized axes so titles never collide):
+%   Top Banner : Overall summary (Candidate vs. Match & Non-Match Controls with SDs)
+%   Row 1      : ROI 1 | ROI 2 | Semantic Overlap Map
+%   Row 2      : Example Control Blobs | Whole-Image Similarity (0-1) | SF-Band Similarity (0-1)
 
     if nargin < 3 || isempty(name1), name1 = 'ROI 1'; end
     if nargin < 4 || isempty(name2), name2 = 'ROI 2'; end
@@ -32,70 +32,94 @@ function reportPaths = generateReport(results, controls, name1, name2, outDir)
     colMatch = [0.12 0.62 0.32];   % Green (Same + contrast + HP noise)
     colNonM  = [0.80 0.22 0.22];   % Red   (Random LP blobs + HP noise)
 
-    %% 1. Diagnostic Figure
-    fig = figure('Color', 'w', 'Position', [80 80 1320 740], ...
+    %% 1. Diagnostic Figure (explicit normalized layout -> zero title overlap)
+    fig = figure('Color', 'w', 'Position', [60 60 1380 780], ...
         'Name', sprintf('PubPeer Report: %s vs %s', name1, name2));
-    tl = tiledlayout(2, 3, 'TileSpacing', 'normal', 'Padding', 'compact');
-    title(tl, sprintf('Structural Similarity Report  |  Candidate = %.3f  (Match Ctrl: %.3f, Non-Match Ctrl: %.3f)', ...
-        candWhole, controls.Match.WholeMean, controls.NonMatch.WholeMean), ...
-        'Interpreter', 'none', 'FontWeight', 'bold', 'FontSize', 12);
 
-    % Panel 1: ROI 1
-    nexttile(1);
-    imshow(I1, [0 1]);
-    title('ROI 1', 'FontWeight', 'bold');
+    % Dedicated top banner well above Row 1 titles
+    bannerText = sprintf('Structural Similarity Report   |   Candidate = %.3f   |   Match Ctrl = %.3f %s %.3f   |   Non-Match Ctrl = %.3f %s %.3f   (n = %d)', ...
+        candWhole, controls.Match.WholeMean, char(177), controls.Match.WholeSD, ...
+        controls.NonMatch.WholeMean, char(177), controls.NonMatch.WholeSD, controls.N);
+    annotation(fig, 'textbox', [0.02 0.935 0.96 0.05], ...
+        'String', bannerText, 'EdgeColor', 'none', ...
+        'HorizontalAlignment', 'center', 'VerticalAlignment', 'middle', ...
+        'FontSize', 12, 'FontWeight', 'bold', 'Interpreter', 'none');
 
-    % Panel 2: ROI 2
-    nexttile(2);
-    imshow(I2, [0 1]);
-    title('ROI 2', 'FontWeight', 'bold');
+    % --- Row 1: ROI 1 | ROI 2 | Overlap Map ---
+    ax1 = axes(fig, 'Position', [0.04 0.57 0.28 0.30]);
+    imshow(I1, [0 1], 'Parent', ax1);
+    title(ax1, 'ROI 1', 'FontWeight', 'bold', 'FontSize', 11);
+    ax1.Toolbar = [];
 
-    % Panel 3: Semantic Overlap Map
-    nexttile(3);
+    ax2 = axes(fig, 'Position', [0.36 0.57 0.28 0.30]);
+    imshow(I2, [0 1], 'Parent', ax2);
+    title(ax2, 'ROI 2', 'FontWeight', 'bold', 'FontSize', 11);
+    ax2.Toolbar = [];
+
+    ax3 = axes(fig, 'Position', [0.68 0.57 0.28 0.30]);
     overlapRGB = makeOverlapRGB(I1, I2);
-    imshow(overlapRGB);
-    title({'Overlap Map', 'Yellow=Both White | Purple=Both Dark | Red=ROI 1 | Blue=ROI 2'}, ...
-        'FontSize', 9, 'FontWeight', 'bold');
+    imshow(overlapRGB, 'Parent', ax3);
+    title(ax3, 'Overlap Map', 'FontWeight', 'bold', 'FontSize', 11);
+    xlabel(ax3, 'Yellow = Both White | Purple = Both Dark | Red = ROI 1 | Light Blue = ROI 2', ...
+        'FontSize', 8.5, 'Visible', 'on');
+    ax3.Toolbar = [];
 
-    % Panel 4 (bottom-left, 1 col): Whole-Image Similarity (0 to 1)
-    axWhole = nexttile(4);
+    % --- Row 2 Left: Example Control Blobs (stacked vertically) ---
+    axExM = axes(fig, 'Position', [0.04 0.28 0.23 0.16]);
+    imshow(controls.Match.Example, [0 1], 'Parent', axExM);
+    title(axExM, 'Example: Match Control', 'FontWeight', 'bold', 'FontSize', 10, 'Color', colMatch);
+    axExM.Toolbar = [];
+
+    axExN = axes(fig, 'Position', [0.04 0.08 0.23 0.16]);
+    imshow(controls.NonMatch.Example, [0 1], 'Parent', axExN);
+    title(axExN, 'Example: Non-Match Control', 'FontWeight', 'bold', 'FontSize', 10, 'Color', colNonM);
+    axExN.Toolbar = [];
+
+    % --- Row 2 Middle: Whole-Image Similarity (0 to 1) with mean +/- SD ---
+    axWhole = axes(fig, 'Position', [0.33 0.10 0.22 0.36]);
     hold(axWhole, 'on');
     vals = [controls.NonMatch.WholeMean, candWhole, controls.Match.WholeMean];
     errs = [controls.NonMatch.WholeSD, 0, controls.Match.WholeSD];
     b = bar(axWhole, 1:3, vals, 0.55, 'FaceColor', 'flat', 'EdgeColor', 'none');
     b.CData = [colNonM; colCand; colMatch];
     errorbar(axWhole, [1 3], vals([1 3]), errs([1 3]), 'k', ...
-        'LineStyle', 'none', 'LineWidth', 1.5, 'CapSize', 8);
+        'LineStyle', 'none', 'LineWidth', 1.6, 'CapSize', 8);
 
-    % Numeric labels above bars
+    % Numeric labels including +/- SD for controls
+    pm = char(177);
+    barLabels = { ...
+        sprintf('%.2f%s%.2f', vals(1), pm, errs(1)), ...
+        sprintf('%.2f', vals(2)), ...
+        sprintf('%.2f%s%.2f', vals(3), pm, errs(3))};
     for k = 1:3
-        text(axWhole, k, min(0.97, vals(k) + errs(k) + 0.04), sprintf('%.2f', vals(k)), ...
-            'HorizontalAlignment', 'center', 'FontWeight', 'bold', 'FontSize', 10);
+        yPos = min(1.01, vals(k) + errs(k) + 0.04);
+        text(axWhole, k, yPos, barLabels{k}, ...
+            'HorizontalAlignment', 'center', 'FontWeight', 'bold', 'FontSize', 9.5);
     end
-    ylim(axWhole, [0 1.05]);
+    ylim(axWhole, [0 1.08]);
     xlim(axWhole, [0.4 3.6]);
     xticks(axWhole, 1:3);
     xticklabels(axWhole, {'Non-Match\newline(Blobs+Noise)', 'Candidate\newline(ROI 1 vs 2)', 'Match Ctrl\newline(Contrast+Noise)'});
     ylabel(axWhole, 'Shift-Invariant Similarity (0–1)');
-    title(axWhole, 'Whole-Image Similarity', 'FontWeight', 'bold');
+    title(axWhole, sprintf('Whole-Image Similarity (mean %s SD)', pm), 'FontWeight', 'bold', 'FontSize', 11);
     grid(axWhole, 'on');
     box(axWhole, 'off');
+    axWhole.Toolbar = [];
 
-    % Panel 5 (bottom-right, spanning 2 cols): SF-Band Similarity vs. Controls
-    axSF = nexttile(5, [1 2]);
+    % --- Row 2 Right: SF-Band Similarity (0 to 1) with shaded +/- 1 SD ---
+    axSF = axes(fig, 'Position', [0.61 0.10 0.35 0.36]);
     hold(axSF, 'on');
     x = 1:height(T);
 
-    % Shaded mean +/- SD bands for controls
-    plotShadedBand(axSF, x, controls.Match.BandMean, controls.Match.BandSD, colMatch, 0.16);
-    plotShadedBand(axSF, x, controls.NonMatch.BandMean, controls.NonMatch.BandSD, colNonM, 0.16);
+    plotShadedBand(axSF, x, controls.Match.BandMean, controls.Match.BandSD, colMatch, 0.18);
+    plotShadedBand(axSF, x, controls.NonMatch.BandMean, controls.NonMatch.BandSD, colNonM, 0.18);
 
-    plot(axSF, x, controls.Match.BandMean, '--s', 'Color', colMatch, ...
-        'LineWidth', 1.6, 'MarkerFaceColor', colMatch, ...
-        'DisplayName', sprintf('Match Control (same + contrast + HP noise, n=%d)', controls.N));
-    plot(axSF, x, controls.NonMatch.BandMean, ':^', 'Color', colNonM, ...
-        'LineWidth', 1.6, 'MarkerFaceColor', colNonM, ...
-        'DisplayName', sprintf('Non-Match Control (LP blobs + HP noise, n=%d)', controls.N));
+    errorbar(axSF, x, controls.Match.BandMean, controls.Match.BandSD, '--s', ...
+        'Color', colMatch, 'LineWidth', 1.5, 'MarkerFaceColor', colMatch, 'CapSize', 5, ...
+        'DisplayName', sprintf('Match Ctrl (mean %s SD, n=%d)', pm, controls.N));
+    errorbar(axSF, x, controls.NonMatch.BandMean, controls.NonMatch.BandSD, ':^', ...
+        'Color', colNonM, 'LineWidth', 1.5, 'MarkerFaceColor', colNonM, 'CapSize', 5, ...
+        'DisplayName', sprintf('Non-Match Ctrl (mean %s SD, n=%d)', pm, controls.N));
     plot(axSF, x, candBands, '-o', 'Color', colCand, ...
         'LineWidth', 2.4, 'MarkerSize', 7, 'MarkerFaceColor', colCand, ...
         'DisplayName', 'Candidate Pair (ROI 1 vs ROI 2)');
@@ -106,10 +130,11 @@ function reportPaths = generateReport(results, controls, name1, name2, outDir)
     xticklabels(axSF, compose('%.1f', T.CenterFreq_cpi));
     xlabel(axSF, 'Spatial Frequency Band (cycles / padded image)');
     ylabel(axSF, 'Shift-Invariant Similarity (0–1)');
-    title(axSF, 'Similarity by Spatial Frequency Band', 'FontWeight', 'bold');
-    legend(axSF, 'Location', 'southwest');
+    title(axSF, 'Similarity by Spatial Frequency Band', 'FontWeight', 'bold', 'FontSize', 11);
+    legend(axSF, 'Location', 'southwest', 'FontSize', 8.5);
     grid(axSF, 'on');
     box(axSF, 'off');
+    axSF.Toolbar = [];
 
     exportgraphics(fig, figPath, 'Resolution', 180);
 
@@ -156,11 +181,11 @@ function rgb = makeOverlapRGB(I1, I2)
     %   Both white (1,1) -> Yellow
     %   Both dark  (0,0) -> Purple
     %   ROI 1 dark (0,1) -> Red
-    %   ROI 2 dark (1,0) -> Blue
-    cBothWhite = [1.00, 0.95, 0.18]; % Yellow
-    cBothDark  = [0.46, 0.06, 0.68]; % Purple
-    cOnly1Dark = [0.90, 0.12, 0.12]; % Red
-    cOnly2Dark = [0.10, 0.38, 0.95]; % Blue
+    %   ROI 2 dark (1,0) -> Desaturated light blue (clearly distinct from purple)
+    cBothWhite = [1.00, 0.95, 0.22]; % Yellow
+    cBothDark  = [0.42, 0.05, 0.62]; % Deep purple
+    cOnly1Dark = [0.88, 0.16, 0.16]; % Red
+    cOnly2Dark = [0.50, 0.74, 0.90]; % Desaturated light blue
 
     w11 = I1 .* I2;
     w00 = (1 - I1) .* (1 - I2);
