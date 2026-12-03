@@ -586,3 +586,312 @@ export async function runControlsJS(res, nIter = 100, onProgress = null) {
     },
   };
 }
+
+// =========================================================================
+// ADVANCED: Orientation x Spatial-Frequency Sub-Band Analysis
+// Exact port of orientationAnalysis.m, bipolarRaisedCos.m, compareImagesAdvanced.m
+// =========================================================================
+
+export const ORIENTATIONS_DEG = [0, 45, 90, 135];
+
+export const WEIGHT_PRESETS = {
+  structure: {
+    label: 'Structure-Weighted (default)',
+    desc: 'Emphasizes mid-SF contour/shape bands (25% whole + 75% Ori-SF)',
+    wholeWeight: 0.25,
+    sfWeights: [0.10, 0.25, 0.35, 0.22, 0.08],
+  },
+  midFocus: {
+    label: 'Mid-SF Shape Focus',
+    desc: 'Strongly de-weights coarse blot envelope & high-SF noise (15% whole + 85% Ori-SF)',
+    wholeWeight: 0.15,
+    sfWeights: [0.05, 0.25, 0.45, 0.20, 0.05],
+  },
+  uniform: {
+    label: 'Equal SF Bands',
+    desc: 'Equal weight across all 5 SF bands (25% whole + 75% Ori-SF)',
+    wholeWeight: 0.25,
+    sfWeights: [0.20, 0.20, 0.20, 0.20, 0.20],
+  },
+};
+
+function wrapDeg180(deg) {
+  let d = ((deg + 180) % 360 + 360) % 360 - 180;
+  return d;
+}
+
+// Matches polarDistFun.m: returns both angDist (deg) and radDist
+export function polarDistAndAngFun(N) {
+  const radDist = new Float64Array(N * N);
+  const angDist = new Float64Array(N * N);
+  const half = N / 2;
+  for (let r = 0; r < N; r++) {
+    const y = -half + r;
+    const rowOff = r * N;
+    for (let c = 0; c < N; c++) {
+      const x = -half + c;
+      radDist[rowOff + c] = Math.hypot(x, y);
+      angDist[rowOff + c] = (Math.atan2(-y, x) * 180) / Math.PI;
+    }
+  }
+  return { angDist, radDist };
+}
+
+// Exact port of bipolarRaisedCos.m ('linear' mode)
+export function bipolarRaisedCosLinear(angDist, ctr, cut) {
+  const out = new Float64Array(angDist.length);
+  const bw = Math.abs(cut - ctr);
+  for (let i = 0; i < angDist.length; i++) {
+    const d1 = wrapDeg180(angDist[i] - ctr);
+    const h1 = Math.abs(d1) <= bw ? 0.5 * (1 + Math.cos((Math.PI * d1) / (cut - ctr))) : 0;
+    const d2 = wrapDeg180(angDist[i] - (ctr + 180));
+    const h2 = Math.abs(d2) <= bw ? 0.5 * (1 + Math.cos((Math.PI * d2) / (cut - ctr))) : 0;
+    out[i] = h1 + h2;
+  }
+  return out;
+}
+
+export function computeBandWeightedScore(wholeScore, sfOriWeighted, presetKey = 'structure') {
+  const preset = WEIGHT_PRESETS[presetKey] || WEIGHT_PRESETS.structure;
+  const w = preset.sfWeights;
+  const n = sfOriWeighted.length;
+  let oriSFScore = 0;
+  let wSum = 0;
+  for (let s = 0; s < n; s++) {
+    const ws = s < w.length ? w[s] : 1 / n;
+    oriSFScore += ws * sfOriWeighted[s];
+    wSum += ws;
+  }
+  if (wSum > 0) oriSFScore /= wSum;
+  const weightedOverall = preset.wholeWeight * wholeScore + (1 - preset.wholeWeight) * oriSFScore;
+  return { oriSFScore, weightedOverall };
+}
+
+export function compareImagesAdvancedJS(lum1, lum2, opts = {}) {
+  const nFreqs = opts.nFreqs ?? 5;
+  const maxShiftFrac = opts.maxShiftFrac ?? 0.25;
+  const maxWorkDim = opts.maxWorkDim ?? 160; // Slightly tighter cap keeps 20 sub-bands x 50 controls snappy
+
+  const base = compareImagesJS(lum1, lum2, { nFreqs, maxShiftFrac, maxWorkDim });
+  const { I1, I2, W, H, _ctx } = base;
+  const { padSize, padTop, padLeft, sfFiltsUnshifted } = _ctx;
+
+  const { angDist } = polarDistAndAngFun(padSize);
+  const oriBW = 45;
+  const nOris = ORIENTATIONS_DEG.length;
+
+  // Precompute unshifted (ori, sf) sub-band filters
+  const subFiltsUnshifted = []; // [o][s]
+  const oriFiltsUnshifted = ORIENTATIONS_DEG.map((deg) => {
+    const ctr = deg - 90;
+    const f = bipolarRaisedCosLinear(angDist, ctr, ctr - oriBW);
+    return fftshift2d(f, padSize);
+  });
+
+  for (let o = 0; o < nOris; o++) {
+    const row = [];
+    for (let s = 0; s < nFreqs; s++) {
+      const prod = new Float64Array(padSize * padSize);
+      const sfF = sfFiltsUnshifted[s];
+      const oF = oriFiltsUnshifted[o];
+      for (let i = 0; i < prod.length; i++) prod[i] = sfF[i] * oF[i];
+      row.push(prod);
+    }
+    subFiltsUnshifted.push(row);
+  }
+
+  // FFT of padded mean-centered I1 and I2
+  const mu1 = meanOf(I1), mu2 = meanOf(I2);
+  const zm1 = new Float64Array(I1.length), zm2 = new Float64Array(I2.length);
+  for (let i = 0; i < I1.length; i++) { zm1[i] = I1[i] - mu1; zm2[i] = I2[i] - mu2; }
+  const p1 = addSquarePadding(zm1, W, H, padSize).padded;
+  const p2 = addSquarePadding(zm2, W, H, padSize).padded;
+  const f1Re = Float64Array.from(p1), f1Im = new Float64Array(padSize * padSize);
+  const f2Re = Float64Array.from(p2), f2Im = new Float64Array(padSize * padSize);
+  fft2d(f1Re, f1Im, padSize, false);
+  fft2d(f2Re, f2Im, padSize, false);
+
+  const B1_sub = Array.from({ length: nOris }, () => new Array(nFreqs));
+  const B1_energy = Array.from({ length: nOris }, () => new Float64Array(nFreqs));
+  const oriSFMatrix = Array.from({ length: nOris }, () => new Float64Array(nFreqs));
+  const oriEnergy = Array.from({ length: nOris }, () => new Float64Array(nFreqs));
+
+  for (let o = 0; o < nOris; o++) {
+    for (let s = 0; s < nFreqs; s++) {
+      const filt = subFiltsUnshifted[o][s];
+      const b1 = cropFromSquare(applyFilterFromFFT(f1Re, f1Im, filt, padSize), padSize, padTop, padLeft, W, H);
+      const b2 = cropFromSquare(applyFilterFromFFT(f2Re, f2Im, filt, padSize), padSize, padTop, padLeft, W, H);
+      B1_sub[o][s] = b1;
+
+      let e1 = 0, e2 = 0;
+      for (let i = 0; i < b1.length; i++) { e1 += b1[i] * b1[i]; e2 += b2[i] * b2[i]; }
+      B1_energy[o][s] = e1;
+      oriEnergy[o][s] = e1 + e2;
+      oriSFMatrix[o][s] = Math.max(0, peakNormXCorr(b1, b2, W, H, maxShiftFrac).peakR);
+    }
+  }
+
+  // Energy-weighted orientation average within each SF band
+  const sfOriWeighted = new Float64Array(nFreqs);
+  for (let s = 0; s < nFreqs; s++) {
+    let eSum = 0;
+    for (let o = 0; o < nOris; o++) eSum += oriEnergy[o][s];
+    let acc = 0;
+    for (let o = 0; o < nOris; o++) {
+      const wO = eSum > 1e-12 ? oriEnergy[o][s] / eSum : 1 / nOris;
+      acc += wO * oriSFMatrix[o][s];
+    }
+    sfOriWeighted[s] = acc;
+  }
+
+  const { oriSFScore, weightedOverall } = computeBandWeightedScore(base.peakXCorr, sfOriWeighted, 'structure');
+
+  return {
+    ...base,
+    orientations: ORIENTATIONS_DEG,
+    oriSFMatrix,       // [nOris][nFreqs]
+    sfOriWeighted,     // [nFreqs]
+    oriSFScore,
+    weightedOverall,
+    _advCtx: {
+      subFiltsUnshifted,
+      B1_sub,
+      B1_energy,
+      nOris,
+    },
+  };
+}
+
+export async function runAdvancedControlsJS(advRes, nIter = 50, onProgress = null) {
+  const { I1, W, H, _ctx, _advCtx } = advRes;
+  const { padSize, padTop, padLeft, sfFiltsUnshifted, nFreqs, maxShiftFrac } = _ctx;
+  const { subFiltsUnshifted, B1_sub, B1_energy, nOris } = _advCtx;
+
+  const lpMask = new Float64Array(padSize * padSize);
+  for (let i = 0; i < lpMask.length; i++) {
+    lpMask[i] = sfFiltsUnshifted[0][i] + sfFiltsUnshifted[1][i];
+  }
+  const hpMask = sfFiltsUnshifted[nFreqs - 1];
+
+  const matchSamples = [];
+  const nonMatchSamples = [];
+  let matchExample = null;
+  let nonMatchExample = null;
+
+  const evalAdv = (Ictrl) => {
+    const whole = Math.max(0, peakNormXCorr(I1, Ictrl, W, H, maxShiftFrac).peakR);
+    const mu = meanOf(Ictrl);
+    const zm = new Float64Array(Ictrl.length);
+    for (let i = 0; i < Ictrl.length; i++) zm[i] = Ictrl[i] - mu;
+    const p = addSquarePadding(zm, W, H, padSize).padded;
+    const fRe = Float64Array.from(p), fIm = new Float64Array(padSize * padSize);
+    fft2d(fRe, fIm, padSize, false);
+
+    const sfOriW = new Float64Array(nFreqs);
+    const mat = Array.from({ length: nOris }, () => new Float64Array(nFreqs));
+
+    for (let s = 0; s < nFreqs; s++) {
+      let eSum = 0;
+      const eRow = new Float64Array(nOris);
+      for (let o = 0; o < nOris; o++) {
+        const b2 = cropFromSquare(applyFilterFromFFT(fRe, fIm, subFiltsUnshifted[o][s], padSize), padSize, padTop, padLeft, W, H);
+        let e2 = 0;
+        for (let i = 0; i < b2.length; i++) e2 += b2[i] * b2[i];
+        const eTot = B1_energy[o][s] + e2;
+        eRow[o] = eTot;
+        eSum += eTot;
+        mat[o][s] = Math.max(0, peakNormXCorr(B1_sub[o][s], b2, W, H, maxShiftFrac).peakR);
+      }
+      let acc = 0;
+      for (let o = 0; o < nOris; o++) {
+        const wO = eSum > 1e-12 ? eRow[o] / eSum : 1 / nOris;
+        acc += wO * mat[o][s];
+      }
+      sfOriW[s] = acc;
+    }
+
+    return { whole, sfOriW, mat };
+  };
+
+  for (let i = 0; i < nIter; i++) {
+    // Match Control
+    const gammaVal = 0.65 + 0.9 * Math.random();
+    const hpWeight = 0.08 + 0.14 * Math.random();
+    const n1FFT = makeGaussianNoiseFFT(padSize);
+    const hpCrop = cropFromSquare(applyFilterFromFFT(n1FFT.re, n1FFT.im, hpMask, padSize), padSize, padTop, padLeft, W, H);
+    const hpSD = Math.max(stdOf(hpCrop), 1e-12);
+    const rawM = new Float64Array(W * H);
+    for (let p = 0; p < rawM.length; p++) {
+      rawM[p] = Math.pow(Math.max(0, I1[p]), gammaVal) + (hpCrop[p] / hpSD) * hpWeight;
+    }
+    const imMatch = normImRange(rawM);
+    matchSamples.push(evalAdv(imMatch));
+
+    // Non-Match Control
+    const n2FFT = makeGaussianNoiseFFT(padSize);
+    const lpCrop = normImRange(cropFromSquare(applyFilterFromFFT(n2FFT.re, n2FFT.im, lpMask, padSize), padSize, padTop, padLeft, W, H));
+    const n3FFT = makeGaussianNoiseFFT(padSize);
+    const hpCrop2 = cropFromSquare(applyFilterFromFFT(n3FFT.re, n3FFT.im, hpMask, padSize), padSize, padTop, padLeft, W, H);
+    const hpSD2 = Math.max(stdOf(hpCrop2), 1e-12);
+    const hpWeight2 = 0.08 + 0.14 * Math.random();
+    const rawN = new Float64Array(W * H);
+    for (let p = 0; p < rawN.length; p++) {
+      rawN[p] = lpCrop[p] + (hpCrop2[p] / hpSD2) * hpWeight2;
+    }
+    const imNonMatch = normImRange(rawN);
+    nonMatchSamples.push(evalAdv(imNonMatch));
+
+    if (i === 0) {
+      matchExample = imMatch;
+      nonMatchExample = imNonMatch;
+    }
+
+    if ((i + 1) % 2 === 0 || i === nIter - 1) {
+      if (onProgress) onProgress((i + 1) / nIter);
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  }
+
+  return {
+    N: nIter,
+    matchSamples,
+    nonMatchSamples,
+    matchExample,
+    nonMatchExample,
+  };
+}
+
+export function summarizeAdvancedControls(advCtrl, presetKey = 'structure') {
+  const summarize = (samples) => {
+    const n = samples.length;
+    const nFreqs = samples[0].sfOriW.length;
+    const wholeArr = samples.map((s) => s.whole);
+    const weightedArr = samples.map((s) => computeBandWeightedScore(s.whole, s.sfOriW, presetKey).weightedOverall);
+    const oriSFArr = samples.map((s) => computeBandWeightedScore(s.whole, s.sfOriW, presetKey).oriSFScore);
+    const sfMean = [];
+    const sfSD = [];
+    for (let k = 0; k < nFreqs; k++) {
+      const col = samples.map((s) => s.sfOriW[k]);
+      sfMean.push(meanOf(col));
+      sfSD.push(stdOf(col));
+    }
+    return {
+      wholeMean: meanOf(wholeArr),
+      wholeSD: stdOf(wholeArr),
+      weightedMean: meanOf(weightedArr),
+      weightedSD: stdOf(weightedArr),
+      oriSFMean: meanOf(oriSFArr),
+      oriSFSD: stdOf(oriSFArr),
+      sfMean,
+      sfSD,
+    };
+  };
+
+  return {
+    N: advCtrl.N,
+    match: summarize(advCtrl.matchSamples),
+    nonMatch: summarize(advCtrl.nonMatchSamples),
+    matchExample: advCtrl.matchExample,
+    nonMatchExample: advCtrl.nonMatchExample,
+  };
+}
