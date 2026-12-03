@@ -658,6 +658,60 @@ export function bipolarRaisedCosLinear(angDist, ctr, cut) {
   return out;
 }
 
+// Single-lobe analytic version of bipolarRaisedCos -> IFFT gives complex quadrature signal
+// whose magnitude |Z| = hypot(Re, Im) is the phase-invariant V1 complex-cell energy envelope
+function analyticRaisedCosLinear(angDist, ctr, cut) {
+  const out = new Float64Array(angDist.length);
+  const bw = Math.abs(cut - ctr);
+  for (let i = 0; i < angDist.length; i++) {
+    const d1 = wrapDeg180(angDist[i] - ctr);
+    out[i] = Math.abs(d1) <= bw ? (1 + Math.cos((Math.PI * d1) / (cut - ctr))) : 0;
+  }
+  return out;
+}
+
+function applyAnalyticEnergyFromFFT(fftRe, fftIm, filterUnshifted, N, padTop, padLeft, W, H) {
+  const re = new Float64Array(N * N);
+  const im = new Float64Array(N * N);
+  for (let i = 0; i < re.length; i++) {
+    const h = filterUnshifted[i];
+    re[i] = fftRe[i] * h;
+    im[i] = fftIm[i] * h;
+  }
+  fft2d(re, im, N, true);
+
+  const env = new Float64Array(W * H);
+  for (let r = 0; r < H; r++) {
+    const srcOff = (padTop + r) * N + padLeft;
+    const dstOff = r * W;
+    for (let c = 0; c < W; c++) {
+      env[dstOff + c] = Math.hypot(re[srcOff + c], im[srcOff + c]);
+    }
+  }
+  return env;
+}
+
+// Simulates realistic small human ROI crop/aspect jitter (+/- up to maxFrac per edge)
+function applyRandomCropJitter(I, W, H, maxFrac = 0.04) {
+  const dxL = Math.random() * maxFrac * W;
+  const dxR = Math.random() * maxFrac * W;
+  const dyT = Math.random() * maxFrac * H;
+  const dyB = Math.random() * maxFrac * H;
+  const x0 = Math.floor(dxL);
+  const y0 = Math.floor(dyT);
+  const cw = Math.max(8, Math.round(W - dxL - dxR));
+  const ch = Math.max(8, Math.round(H - dyT - dyB));
+  const crop = new Float64Array(cw * ch);
+  for (let r = 0; r < ch; r++) {
+    const sr = Math.min(H - 1, y0 + r) * W;
+    const dr = r * cw;
+    for (let c = 0; c < cw; c++) {
+      crop[dr + c] = I[sr + Math.min(W - 1, x0 + c)];
+    }
+  }
+  return resizeGray(crop, cw, ch, W, H);
+}
+
 export function computeBandWeightedScore(wholeScore, sfOriWeighted, presetKey = 'structure') {
   const preset = WEIGHT_PRESETS[presetKey] || WEIGHT_PRESETS.structure;
   const w = preset.sfWeights;
@@ -748,10 +802,11 @@ export function compareImagesAdvancedJS(lum1, lum2, opts = {}) {
   const oriBW = 45;
   const nOris = ORIENTATIONS_DEG.length;
 
+  // Analytic (single-lobe) Orientation x SF filters -> phase-invariant quadrature energy
   const subFiltsUnshifted = [];
   const oriFiltsUnshifted = ORIENTATIONS_DEG.map((deg) => {
     const ctr = deg - 90;
-    const f = bipolarRaisedCosLinear(angDist, ctr, ctr - oriBW);
+    const f = analyticRaisedCosLinear(angDist, ctr, ctr - oriBW);
     return fftshift2d(f, padSize);
   });
 
@@ -787,18 +842,18 @@ export function compareImagesAdvancedJS(lum1, lum2, opts = {}) {
   for (let o = 0; o < nOris; o++) {
     for (let s = 0; s < nFreqs; s++) {
       const filt = subFiltsUnshifted[o][s];
-      const b1 = cropFromSquare(applyFilterFromFFT(f1Re, f1Im, filt, padSize), padSize, padTop, padLeft, W, H);
-      const b2 = cropFromSquare(applyFilterFromFFT(f2Re, f2Im, filt, padSize), padSize, padTop, padLeft, W, H);
-      B1_sub[o][s] = b1;
+      const env1 = applyAnalyticEnergyFromFFT(f1Re, f1Im, filt, padSize, padTop, padLeft, W, H);
+      const env2 = applyAnalyticEnergyFromFFT(f2Re, f2Im, filt, padSize, padTop, padLeft, W, H);
+      B1_sub[o][s] = env1;
 
       let e1 = 0, e2 = 0;
-      for (let i = 0; i < b1.length; i++) { e1 += b1[i] * b1[i]; e2 += b2[i] * b2[i]; }
+      for (let i = 0; i < env1.length; i++) { e1 += env1[i] * env1[i]; e2 += env2[i] * env2[i]; }
       B1_energy[o][s] = e1;
       B2_energy[o][s] = e2;
       totalE1 += e1;
       totalE2 += e2;
       oriEnergy[o][s] = e1 + e2;
-      oriSFMatrix[o][s] = Math.max(0, peakNormXCorr(b1, b2, W, H, maxShiftFrac).peakR);
+      oriSFMatrix[o][s] = Math.max(0, peakNormXCorr(env1, env2, W, H, maxShiftFrac).peakR);
     }
   }
 
@@ -885,13 +940,13 @@ export async function runAdvancedControlsJS(advRes, nIter = 50, onProgress = nul
       let eSum = 0;
       const eRow = new Float64Array(nOris);
       for (let o = 0; o < nOris; o++) {
-        const b2 = cropFromSquare(applyFilterFromFFT(fRe, fIm, subFiltsUnshifted[o][s], padSize), padSize, padTop, padLeft, W, H);
+        const env2 = applyAnalyticEnergyFromFFT(fRe, fIm, subFiltsUnshifted[o][s], padSize, padTop, padLeft, W, H);
         let e2 = 0;
-        for (let i = 0; i < b2.length; i++) e2 += b2[i] * b2[i];
+        for (let i = 0; i < env2.length; i++) e2 += env2[i] * env2[i];
         const eTot = B1_energy[o][s] + e2;
         eRow[o] = eTot;
         eSum += eTot;
-        mat[o][s] = Math.max(0, peakNormXCorr(B1_sub[o][s], b2, W, H, maxShiftFrac).peakR);
+        mat[o][s] = Math.max(0, peakNormXCorr(B1_sub[o][s], env2, W, H, maxShiftFrac).peakR);
       }
       let acc = 0;
       for (let o = 0; o < nOris; o++) {
@@ -905,7 +960,8 @@ export async function runAdvancedControlsJS(advRes, nIter = 50, onProgress = nul
   };
 
   for (let i = 0; i < nIter; i++) {
-    // Match Control
+    // Match Control: realistic small crop/scale jitter (+/-4%) + gamma/contrast + HP noise
+    const jitteredI1 = applyRandomCropJitter(I1, W, H, 0.04);
     const gammaVal = 0.65 + 0.9 * Math.random();
     const hpWeight = 0.08 + 0.14 * Math.random();
     const n1FFT = makeGaussianNoiseFFT(padSize);
@@ -913,7 +969,7 @@ export async function runAdvancedControlsJS(advRes, nIter = 50, onProgress = nul
     const hpSD = Math.max(stdOf(hpCrop), 1e-12);
     const rawM = new Float64Array(W * H);
     for (let p = 0; p < rawM.length; p++) {
-      rawM[p] = Math.pow(Math.max(0, I1[p]), gammaVal) + (hpCrop[p] / hpSD) * hpWeight;
+      rawM[p] = Math.pow(Math.max(0, jitteredI1[p]), gammaVal) + (hpCrop[p] / hpSD) * hpWeight;
     }
     const imMatch = normImRange(rawM);
     matchSamples.push(evalAdv(imMatch));
