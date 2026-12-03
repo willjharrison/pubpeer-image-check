@@ -1,6 +1,9 @@
 function results = runImageCheck(imgPath1, imgPath2, varargin)
 % RUNIMAGECHECK Drop two images into drop_images_here/ and run to get a similarity report.
 %
+% Runs both the candidate comparison and a 180-degree rotated control comparison
+% so you can directly benchmark structural similarity against an unaligned control.
+%
 % Usage:
 %   results = runImageCheck();                                  % Auto-loads 2 images from drop_images_here/
 %   results = runImageCheck('panelA.png', 'panelB.png');        % Explicit paths
@@ -17,7 +20,6 @@ function results = runImageCheck(imgPath1, imgPath2, varargin)
     elseif nargin >= 2 && isFileLike(imgPath1) && isFileLike(imgPath2)
         opts = varargin;
     else
-        % First argument is an option name (e.g., runImageCheck('AlignImages', false))
         opts = [{imgPath1, imgPath2}, varargin];
         [imgPath1, imgPath2] = findDroppedImages(fullfile(repoDir, 'drop_images_here'));
     end
@@ -29,15 +31,26 @@ function results = runImageCheck(imgPath1, imgPath2, varargin)
 
     fprintf('\nComparing:\n  1) %s\n  2) %s\n', name1, name2);
 
+    % Main candidate comparison
     results = compareImages(imgPath1, imgPath2, opts{:});
     reportPaths = generateReport(results, name1, name2, fullfile(repoDir, 'reports'));
     results.ReportPaths = reportPaths;
 
-    fprintf('\n--- Global Similarity ---\n');
-    fprintf('  SSIM:      %.4f\n', results.SSIM);
-    fprintf('  MS-SSIM:   %.4f\n', results.MS_SSIM);
-    fprintf('  Pearson r: %.4f\n\n', results.PearsonCorr);
-    disp(results.BandTable);
+    % Rotated control comparison (180-deg rotated Image 2, same size/contrast stats)
+    im2Rot = rot90(imread(imgPath2), 2);
+    control = compareImages(imgPath1, im2Rot, opts{:}, 'AlignImages', false);
+    results.RotatedControl = control;
+
+    fprintf('\n--- Global Similarity (Candidate vs. 180-deg Rotated Control) ---\n');
+    fprintf('  SSIM:      %.4f  (control: %.4f)\n', results.SSIM, control.SSIM);
+    fprintf('  MS-SSIM:   %.4f  (control: %.4f)\n', results.MS_SSIM, control.MS_SSIM);
+    fprintf('  Pearson r: %.4f  (control: %.4f)\n\n', results.PearsonCorr, control.PearsonCorr);
+
+    summaryTable = results.BandTable;
+    summaryTable.Control_PearsonCorr = control.BandTable.PearsonCorr;
+    summaryTable.Control_SSIM = control.BandTable.SSIM_Structural;
+    disp(summaryTable);
+
     fprintf('Saved report:\n  Figure:   %s\n  Markdown: %s\n\n', ...
         reportPaths.Figure, reportPaths.Markdown);
 end
@@ -55,7 +68,6 @@ function [p1, p2] = findDroppedImages(dropDir)
         files = [files; dir(fullfile(dropDir, exts{k}))]; %#ok<AGROW>
     end
 
-    % Ignore hidden macOS files
     files = files(~startsWith({files.name}, '.'));
 
     if numel(files) ~= 2
