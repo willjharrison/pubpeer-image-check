@@ -2,7 +2,10 @@ function results = compareImages(img1, img2, opts)
 % COMPAREIMAGES Simplified structural & spatial-frequency similarity for two images.
 %
 % Designed for assessing potential image duplications where images may differ
-% in resolution, exposure/contrast, noise level, shift/rotation, or aspect ratio.
+% in resolution, exposure/contrast, noise level, shift, or aspect ratio.
+%
+% Uses shift-invariant peak normalized cross-correlation (globally and per SF band)
+% so small spatial misalignments between crops do not require destructive warping.
 %
 % Relies on custom functions from Useful Functions:
 %   normImRange, addSquarePadding, polarDistFun, createBandPassFilters, filtIm, findRMS
@@ -11,23 +14,24 @@ function results = compareImages(img1, img2, opts)
 %   img1, img2 - Grayscale or RGB image matrices, OR file paths (char/string).
 %   opts       - Optional name-value pairs:
 %     'TargetSize'    : [H, W] working size. Empty [] uses min(size) of both.
-%     'AlignImages'   : Logical (default: true). Registers img2 to img1.
-%     'TransformType' : 'affine' (default, handles aspect-ratio stretch),
-%                       'similarity', or 'rigid'.
+%     'AlignImages'   : Logical (default: false). Optional imregtform pre-alignment.
+%     'TransformType' : 'affine' (default), 'similarity', or 'rigid' (if AlignImages=true).
 %     'NFreqs'        : Number of log-spaced SF bands (default: 5).
+%     'MaxShiftFrac'  : Max shift fraction for shift-invariant xcorr (default: 0.25).
 
     arguments
         img1
         img2
         opts.TargetSize (1,:) double = []
-        opts.AlignImages (1,1) logical = true
+        opts.AlignImages (1,1) logical = false
         opts.TransformType (1,1) string {mustBeMember(opts.TransformType, ["affine", "similarity", "rigid"])} = "affine"
         opts.NFreqs (1,1) double {mustBeInteger, mustBeGreaterThanOrEqual(opts.NFreqs, 3)} = 5
+        opts.MaxShiftFrac (1,1) double {mustBeGreaterThan(opts.MaxShiftFrac, 0), mustBeLessThanOrEqual(opts.MaxShiftFrac, 0.5)} = 0.25
     end
 
     setupPaths();
 
-    %% 1. Load, Convert to Luminance, and Normalize Range
+    %% 1. Load, Convert to Luminance, Resize to Common Grid, and Normalize Range
     I1 = loadAsLuminance(img1);
     I2 = loadAsLuminance(img2);
 
@@ -42,7 +46,7 @@ function results = compareImages(img1, img2, opts)
     I1 = safeNormRange(imresize(I1, targetSize, 'bicubic'));
     I2 = safeNormRange(imresize(I2, targetSize, 'bicubic'));
 
-    %% 2. Register img2 to img1 (Multimodal handles exposure/contrast differences)
+    %% 2. Optional Registration (off by default; shift-invariant xcorr handles offsets)
     results.Transform = [];
     if opts.AlignImages
         [optimizer, metric] = imregconfig('multimodal');
@@ -60,7 +64,8 @@ function results = compareImages(img1, img2, opts)
         I2 = safeNormRange(I2);
     end
 
-    %% 3. Global Structural Metrics
+    %% 3. Global Structural & Shift-Invariant Metrics
+    [results.PeakXCorr, results.BestShift] = peakNormXCorr(I1, I2, opts.MaxShiftFrac);
     [results.SSIM, results.SSIM_Map] = ssim(I1, I2, 'DynamicRange', 1);
     results.MS_SSIM = multissim(I1, I2, 'DynamicRange', 1);
     results.PearsonCorr = corr2(I1, I2);
@@ -84,6 +89,7 @@ function results = compareImages(img1, img2, opts)
     nBands = size(sfFilts, 3);
     bandIm1 = zeros(H, W, nBands);
     bandIm2 = zeros(H, W, nBands);
+    bandPeakXCorr = zeros(nBands, 1);
     bandSSIM = zeros(nBands, 1);
     bandCorr = zeros(nBands, 1);
     energyRatio = zeros(nBands, 1);
@@ -97,6 +103,8 @@ function results = compareImages(img1, img2, opts)
 
         bandIm1(:,:,k) = B1;
         bandIm2(:,:,k) = B2;
+
+        bandPeakXCorr(k) = peakNormXCorr(B1, B2, opts.MaxShiftFrac);
 
         dynRange = max([abs(B1(:)); abs(B2(:)); eps]) * 2;
         bandSSIM(k) = ssim(B1, B2, 'Exponents', [0 1 1], 'DynamicRange', dynRange);
@@ -112,8 +120,8 @@ function results = compareImages(img1, img2, opts)
     bandLabels(end) = sprintf("High-pass (>=%.1f cpi)", filtSteps(end));
 
     results.BandTable = table( ...
-        bandLabels, filtSteps(:), bandCorr, bandSSIM, energyRatio, ...
-        'VariableNames', {'Band', 'CenterFreq_cpi', 'PearsonCorr', 'SSIM_Structural', 'EnergyRatio'});
+        bandLabels, filtSteps(:), bandPeakXCorr, bandCorr, bandSSIM, energyRatio, ...
+        'VariableNames', {'Band', 'CenterFreq_cpi', 'PeakXCorr', 'PearsonCorr', 'SSIM_Structural', 'EnergyRatio'});
 
     results.AlignedImages = {I1, I2};
     results.BandImages = {bandIm1, bandIm2};
@@ -140,6 +148,29 @@ function out = safeNormRange(im)
     else
         out = zeros(size(im));
     end
+end
+
+function [peakR, bestShift] = peakNormXCorr(A, B, maxShiftFrac)
+    % Shift-invariant peak normalized 2D cross-correlation within +/- maxShiftFrac
+    [H, W] = size(A);
+    if std(A(:)) < eps || std(B(:)) < eps
+        peakR = 0;
+        bestShift = [0, 0];
+        return;
+    end
+
+    C = normxcorr2(B, A);
+    % Center of C corresponds to zero shift: (H, W)
+    maxDY = max(1, round(H * maxShiftFrac));
+    maxDX = max(1, round(W * maxShiftFrac));
+
+    rRange = max(1, H - maxDY) : min(size(C, 1), H + maxDY);
+    cRange = max(1, W - maxDX) : min(size(C, 2), W + maxDX);
+    Csub = C(rRange, cRange);
+
+    [peakR, linIdx] = max(Csub(:));
+    [rPeak, cPeak] = ind2sub(size(Csub), linIdx);
+    bestShift = [rRange(rPeak) - H, cRange(cPeak) - W];
 end
 
 function [C1, C2] = cropToValid(I1, I2, mask)

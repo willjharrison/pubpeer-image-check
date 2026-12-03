@@ -55,12 +55,14 @@ function results = runImageCheck(varargin)
     results.RotatedControl = control;
 
     fprintf('\n--- Global Similarity (Candidate vs. 180-deg Rotated Control) ---\n');
-    fprintf('  SSIM:      %.4f  (control: %.4f)\n', results.SSIM, control.SSIM);
-    fprintf('  MS-SSIM:   %.4f  (control: %.4f)\n', results.MS_SSIM, control.MS_SSIM);
-    fprintf('  Pearson r: %.4f  (control: %.4f)\n\n', results.PearsonCorr, control.PearsonCorr);
+    fprintf('  Peak XCorr (shift-inv): %.4f  (control: %.4f)  [shift: dy=%d, dx=%d px]\n', ...
+        results.PeakXCorr, control.PeakXCorr, results.BestShift(1), results.BestShift(2));
+    fprintf('  SSIM:                   %.4f  (control: %.4f)\n', results.SSIM, control.SSIM);
+    fprintf('  MS-SSIM:                %.4f  (control: %.4f)\n', results.MS_SSIM, control.MS_SSIM);
+    fprintf('  Zero-shift Pearson r:   %.4f  (control: %.4f)\n\n', results.PearsonCorr, control.PearsonCorr);
 
     summaryTable = results.BandTable;
-    summaryTable.Control_PearsonCorr = control.BandTable.PearsonCorr;
+    summaryTable.Control_PeakXCorr = control.BandTable.PeakXCorr;
     summaryTable.Control_SSIM = control.BandTable.SSIM_Structural;
     disp(summaryTable);
 
