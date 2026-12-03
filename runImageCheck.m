@@ -1,44 +1,57 @@
-function results = runImageCheck(imgPath1, imgPath2, varargin)
-% RUNIMAGECHECK Drop two images into drop_images_here/ and run to get a similarity report.
+function results = runImageCheck(varargin)
+% RUNIMAGECHECK Compare two images or two clicked-and-dragged regions from a single figure.
 %
-% Runs both the candidate comparison and a 180-degree rotated control comparison
-% so you can directly benchmark structural similarity against an unaligned control.
+% Default behavior (no arguments):
+%   - If drop_images_here/ contains 1 image (e.g., exampleImage.png), opens it
+%     and lets you click-and-drag 2 rectangular regions to compare.
+%   - If drop_images_here/ contains 2 images, compares them directly.
+%
+% Also runs a 180-degree rotated control comparison automatically.
 %
 % Usage:
-%   results = runImageCheck();                                  % Auto-loads 2 images from drop_images_here/
-%   results = runImageCheck('panelA.png', 'panelB.png');        % Explicit paths
-%   results = runImageCheck('TransformType', 'similarity');     % Auto-load + options
-%   results = runImageCheck('a.png', 'b.png', 'NFreqs', 6);     % Explicit paths + options
+%   results = runImageCheck();                                  % Auto-detect 1 or 2 images in drop_images_here/
+%   results = runImageCheck('figure.png');                      % Click-and-drag 2 ROIs on figure.png
+%   results = runImageCheck('panelA.png', 'panelB.png');        % Compare two separate image files
+%   results = runImageCheck('TransformType', 'similarity');     % Auto-detect + compareImages options
+%   results = runImageCheck('figure.png', 'NFreqs', 6);         % Single image + options
 
     repoDir = fileparts(mfilename('fullpath'));
+    dropDir = fullfile(repoDir, 'drop_images_here');
     setupPaths();
 
-    % Handle optional positional paths vs. name-value pairs
-    if nargin == 0
-        [imgPath1, imgPath2] = findDroppedImages(fullfile(repoDir, 'drop_images_here'));
-        opts = {};
-    elseif nargin >= 2 && isFileLike(imgPath1) && isFileLike(imgPath2)
-        opts = varargin;
+    % Parse optional positional image file path(s) vs. name-value options
+    [imgPaths, opts] = parseInputs(varargin, dropDir);
+
+    if numel(imgPaths) == 1
+        % Single-image interactive ROI selection
+        fullIm = imread(imgPaths{1});
+        [~, baseName, ext] = fileparts(imgPaths{1});
+        fprintf('\nLoaded %s%s — click and drag 2 rectangular regions to compare.\n', baseName, ext);
+
+        [im1, im2, rois] = selectTwoRegions(fullIm, [baseName ext]);
+        name1 = sprintf('%s (Region 1)', [baseName ext]);
+        name2 = sprintf('%s (Region 2)', [baseName ext]);
     else
-        opts = [{imgPath1, imgPath2}, varargin];
-        [imgPath1, imgPath2] = findDroppedImages(fullfile(repoDir, 'drop_images_here'));
+        % Two separate images
+        im1 = imread(imgPaths{1});
+        im2 = imread(imgPaths{2});
+        rois = [];
+        [~, n1, e1] = fileparts(imgPaths{1});
+        [~, n2, e2] = fileparts(imgPaths{2});
+        name1 = [n1 e1];
+        name2 = [n2 e2];
+        fprintf('\nComparing:\n  1) %s\n  2) %s\n', name1, name2);
     end
 
-    [~, n1, e1] = fileparts(imgPath1);
-    [~, n2, e2] = fileparts(imgPath2);
-    name1 = [n1 e1];
-    name2 = [n2 e2];
-
-    fprintf('\nComparing:\n  1) %s\n  2) %s\n', name1, name2);
-
     % Main candidate comparison
-    results = compareImages(imgPath1, imgPath2, opts{:});
+    results = compareImages(im1, im2, opts{:});
+    results.ROIs = rois;
     reportPaths = generateReport(results, name1, name2, fullfile(repoDir, 'reports'));
     results.ReportPaths = reportPaths;
 
-    % Rotated control comparison (180-deg rotated Image 2, same size/contrast stats)
-    im2Rot = rot90(imread(imgPath2), 2);
-    control = compareImages(imgPath1, im2Rot, opts{:}, 'AlignImages', false);
+    % Rotated control comparison (180-deg rotated Region/Image 2)
+    im2Rot = rot90(im2, 2);
+    control = compareImages(im1, im2Rot, opts{:}, 'AlignImages', false);
     results.RotatedControl = control;
 
     fprintf('\n--- Global Similarity (Candidate vs. 180-deg Rotated Control) ---\n');
@@ -57,11 +70,25 @@ end
 
 %% --- Local Helpers ---
 
+function [imgPaths, opts] = parseInputs(args, dropDir)
+    imgPaths = {};
+    idx = 1;
+    while idx <= numel(args) && numel(imgPaths) < 2 && isFileLike(args{idx})
+        imgPaths{end+1} = char(args{idx}); %#ok<AGROW>
+        idx = idx + 1;
+    end
+    opts = args(idx:end);
+
+    if isempty(imgPaths)
+        imgPaths = findDroppedImages(dropDir);
+    end
+end
+
 function tf = isFileLike(x)
     tf = (ischar(x) || isstring(x)) && isfile(x);
 end
 
-function [p1, p2] = findDroppedImages(dropDir)
+function imgPaths = findDroppedImages(dropDir)
     exts = {'*.png', '*.jpg', '*.jpeg', '*.tif', '*.tiff', '*.bmp'};
     files = [];
     for k = 1:numel(exts)
@@ -70,13 +97,40 @@ function [p1, p2] = findDroppedImages(dropDir)
 
     files = files(~startsWith({files.name}, '.'));
 
-    if numel(files) ~= 2
-        error('runImageCheck:ExpectedTwoImages', ...
-            'Expected exactly 2 images in %s, but found %d.', dropDir, numel(files));
+    if isempty(files)
+        error('runImageCheck:NoImages', ...
+            'No images found in %s. Drop 1 image (to crop 2 regions) or 2 images.', dropDir);
+    elseif numel(files) > 2
+        error('runImageCheck:TooManyImages', ...
+            'Expected 1 or 2 images in %s, but found %d.', dropDir, numel(files));
     end
 
     [~, order] = sort({files.name});
     files = files(order);
-    p1 = fullfile(files(1).folder, files(1).name);
-    p2 = fullfile(files(2).folder, files(2).name);
+    imgPaths = arrayfun(@(f) fullfile(f.folder, f.name), files, 'UniformOutput', false);
+end
+
+function [crop1, crop2, rois] = selectTwoRegions(fullIm, imgLabel)
+    fig = figure('Color', 'w', 'Name', sprintf('Select 2 Regions — %s', imgLabel));
+    ax = axes(fig);
+    imshow(fullIm, 'Parent', ax);
+
+    title(ax, 'Click and drag Region 1', 'FontWeight', 'bold', 'Color', [0.1 0.45 0.85]);
+    r1 = drawrectangle(ax, 'Color', [0.15 0.65 1], 'Label', 'Region 1');
+    if ~isvalid(r1) || isempty(r1.Position) || any(r1.Position(3:4) < 4)
+        if isvalid(fig), close(fig); end
+        error('runImageCheck:InvalidROI', 'Region 1 selection was cancelled or too small.');
+    end
+
+    title(ax, 'Click and drag Region 2', 'FontWeight', 'bold', 'Color', [0.85 0.35 0.05]);
+    r2 = drawrectangle(ax, 'Color', [1 0.45 0.15], 'Label', 'Region 2');
+    if ~isvalid(r2) || isempty(r2.Position) || any(r2.Position(3:4) < 4)
+        if isvalid(fig), close(fig); end
+        error('runImageCheck:InvalidROI', 'Region 2 selection was cancelled or too small.');
+    end
+
+    rois = [r1.Position; r2.Position];
+    crop1 = imcrop(fullIm, r1.Position);
+    crop2 = imcrop(fullIm, r2.Position);
+    close(fig);
 end

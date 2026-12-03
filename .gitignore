@@ -4,3 +4,4 @@
 reports/
 drop_images_here/*
 !drop_images_here/.gitkeep
+!drop_images_here/exampleImage.png
