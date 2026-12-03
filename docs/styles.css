@@ -57,10 +57,60 @@ body {
 }
 .gh-link:hover { background: #eaeef2; }
 
-.container {
-  max-width: 1260px;
+.page-grid {
+  max-width: 1440px;
   margin: 20px auto 48px;
   padding: 0 20px;
+  display: grid;
+  grid-template-columns: 235px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.guide-sidebar {
+  position: sticky;
+  top: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px 16px 14px;
+  font-size: 0.83rem;
+  color: var(--text);
+}
+
+.guide-sidebar h2 {
+  margin: 0 0 4px;
+  font-size: 0.96rem;
+  font-weight: 700;
+}
+
+.guide-sub {
+  margin: 0 0 10px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.guide-steps {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.guide-steps li {
+  margin-bottom: 9px;
+  line-height: 1.45;
+}
+
+.guide-tip {
+  margin: 12px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 0.78rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.container {
+  min-width: 0;
 }
 
 .card {
@@ -456,6 +506,15 @@ table.metrics-table th {
 
 .refs-list li {
   margin-bottom: 6px;
+}
+
+@media (max-width: 1024px) {
+  .page-grid {
+    grid-template-columns: 1fr;
+  }
+  .guide-sidebar {
+    position: static;
+  }
 }
 
 @media (max-width: 900px) {

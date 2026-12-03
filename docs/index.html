@@ -15,12 +15,28 @@
     <a class="gh-link" href="../" id="repoLink">MATLAB &amp; Web Source</a>
   </header>
 
-  <main class="container">
-    <aside class="disclaimer" role="note">
-      <strong>Disclaimer (Demonstrative Purposes Only):</strong> This tool is intended for exploratory and demonstrative use only. High similarity scores are <em>not</em> validated evidence of image duplication—establishing diagnostic thresholds or false-positive rates would require dedicated validation experiments. Note also that selecting relatively small ROIs (e.g., a single blot band) will likely inflate similarity; larger ROIs capturing broader structure are usually better.
+  <div class="page-grid">
+    <aside class="guide-sidebar" aria-label="Quick guide">
+      <h2>Quick Guide</h2>
+      <p class="guide-sub">Comparing blots on the default image:</p>
+      <ol class="guide-steps">
+        <li><strong>Zoom in</strong> with your scroll wheel or <em>Zoom +</em> (use <em>Pan</em> to reposition).</li>
+        <li><strong>Draw Region 1 (blue):</strong> click and drag a box around the first group of blot bands.</li>
+        <li><strong>Draw Region 2 (orange):</strong> drag a matching box around the second group of bands.</li>
+        <li><strong>Run analysis:</strong> click <em>Run Similarity Analysis</em> to compare against 100 synthetic controls.</li>
+        <li><strong>Inspect results:</strong> check whether the black <em>Candidate</em> sits closer to the green <em>Match</em> ceiling or red <em>Non-Match</em> floor.</li>
+      </ol>
+      <p class="guide-tip">
+        <strong>Tip:</strong> Select a multi-band region rather than a single blot—larger ROIs reduce inflated similarity. Switch to <em>Upload 2 Separate Images</em> if your panels are already cropped.
+      </p>
     </aside>
 
-    <section class="card">
+    <main class="container">
+      <aside class="disclaimer" role="note">
+        <strong>Disclaimer (Demonstrative Purposes Only):</strong> This tool is intended for exploratory and demonstrative use only. High similarity scores are <em>not</em> validated evidence of image duplication—establishing diagnostic thresholds or false-positive rates would require dedicated validation experiments. Note also that selecting relatively small ROIs (e.g., a single blot band) will likely inflate similarity; larger ROIs capturing broader structure are usually better.
+      </aside>
+
+      <section class="card">
       <div class="mode-bar">
         <div class="tabs" role="tablist">
           <button id="tabSingle" class="tab-btn active" type="button">Single Figure (Crop 2 Regions)</button>
@@ -165,6 +181,7 @@
       </ul>
     </footer>
   </main>
+  </div>
 
   <script type="module" src="app.js"></script>
 </body>
