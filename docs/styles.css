@@ -410,6 +410,54 @@ table.metrics-table th {
   font-weight: 600;
 }
 
+.disclaimer {
+  background: #fff8e6;
+  border: 1px solid #f0c36d;
+  border-left: 4px solid #d97706;
+  border-radius: var(--radius);
+  padding: 13px 16px;
+  margin-bottom: 18px;
+  font-size: 0.88rem;
+  color: #4a3208;
+  line-height: 1.55;
+}
+
+.site-footer {
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  font-size: 0.8rem;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.site-footer p {
+  margin: 0 0 8px;
+}
+
+.site-footer a {
+  color: var(--blue);
+  text-decoration: none;
+}
+.site-footer a:hover {
+  text-decoration: underline;
+}
+
+.refs-heading {
+  font-weight: 600;
+  color: var(--text);
+  margin-top: 10px;
+}
+
+.refs-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.refs-list li {
+  margin-bottom: 6px;
+}
+
 @media (max-width: 900px) {
   .row-images, .row-charts {
     grid-template-columns: 1fr;

@@ -705,5 +705,25 @@ window.addEventListener('resize', () => {
   }
 });
 
+// Resolve GitHub repository URL automatically when hosted on GitHub Pages
+(function wireRepoLinks() {
+  const host = window.location.hostname;
+  if (host.endsWith('.github.io')) {
+    const user = host.replace('.github.io', '');
+    const repo = window.location.pathname.split('/').filter(Boolean)[0] || '';
+    if (user && repo) {
+      const url = `https://github.com/${user}/${repo}`;
+      ['repoLink', 'footerRepoLink'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) {
+          el.href = url;
+          el.target = '_blank';
+          el.rel = 'noopener';
+        }
+      });
+    }
+  }
+})();
+
 resizeStage();
 loadSingleImageFromSrc('exampleImage.png');

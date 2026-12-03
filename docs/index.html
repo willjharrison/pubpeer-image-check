@@ -16,6 +16,10 @@
   </header>
 
   <main class="container">
+    <aside class="disclaimer" role="note">
+      <strong>Disclaimer (Demonstrative Purposes Only):</strong> This tool is intended for exploratory and demonstrative use only. High similarity scores are <em>not</em> validated evidence of image duplication—establishing diagnostic thresholds or false-positive rates would require dedicated validation experiments. Note also that selecting relatively small ROIs (e.g., a single blot band) will likely inflate similarity; larger ROIs capturing broader structure are usually better.
+    </aside>
+
     <section class="card">
       <div class="mode-bar">
         <div class="tabs" role="tablist">
@@ -142,6 +146,24 @@
         <tbody id="metricsBody"></tbody>
       </table>
     </section>
+
+    <footer class="site-footer">
+      <p>
+        Built with basic spatial-frequency image processing methods. Inspect or run the full MATLAB and browser source in the
+        <a id="footerRepoLink" href="../" target="_blank" rel="noopener">GitHub repository</a>.
+      </p>
+      <p class="refs-heading">Background vision science reading:</p>
+      <ul class="refs-list">
+        <li>
+          Sebastian, S., Abrams, J., &amp; Geisler, W. S. (2017). Constrained sampling experiments reveal principles of detection in natural scenes. <em>Proceedings of the National Academy of Sciences of the United States of America</em>, 114(28), E5731–E5740.
+          <a href="https://doi.org/10.1073/pnas.1619487114" target="_blank" rel="noopener">https://doi.org/10.1073/pnas.1619487114</a>
+        </li>
+        <li>
+          Rideaux, R., West, R. K., Wallis, T. S. A., Bex, P. J., Mattingley, J. B., &amp; Harrison, W. J. (2022). Spatial structure, phase, and the contrast of natural images. <em>Journal of Vision</em>, 22(1), 1–19.
+          <a href="https://doi.org/10.1167/jov.22.1.4" target="_blank" rel="noopener">https://doi.org/10.1167/jov.22.1.4</a>
+        </li>
+      </ul>
+    </footer>
   </main>
 
   <script type="module" src="app.js"></script>
