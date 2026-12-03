@@ -111,26 +111,97 @@ function imgPaths = findDroppedImages(dropDir)
 end
 
 function [crop1, crop2, rois] = selectTwoRegions(fullIm, imgLabel)
-    fig = figure('Color', 'w', 'Name', sprintf('Select 2 Regions — %s', imgLabel));
-    ax = axes(fig);
+    fig = figure('Color', 'w', 'Position', [100 80 1200 820], ...
+        'Name', sprintf('Select 2 Regions — %s', imgLabel));
+    ax = axes(fig, 'Position', [0.04 0.11 0.92 0.82]);
     imshow(fullIm, 'Parent', ax);
+    fullXLim = xlim(ax);
+    fullYLim = ylim(ax);
 
-    title(ax, 'Click and drag Region 1', 'FontWeight', 'bold', 'Color', [0.1 0.45 0.85]);
-    r1 = drawrectangle(ax, 'Color', [0.15 0.65 1], 'Label', 'Region 1');
-    if ~isvalid(r1) || isempty(r1.Position) || any(r1.Position(3:4) < 4)
-        if isvalid(fig), close(fig); end
-        error('runImageCheck:InvalidROI', 'Region 1 selection was cancelled or too small.');
+    % Interactive zoom/pan and ROI trigger buttons
+    btnDraw = uicontrol(fig, 'Style', 'pushbutton', ...
+        'Units', 'normalized', 'Position', [0.22 0.02 0.24 0.06], ...
+        'FontSize', 12, 'FontWeight', 'bold', ...
+        'String', 'Draw Region 1', ...
+        'Callback', @(~,~) uiresume(fig));
+
+    uicontrol(fig, 'Style', 'pushbutton', ...
+        'Units', 'normalized', 'Position', [0.49 0.02 0.14 0.06], ...
+        'FontSize', 11, 'String', 'Pan / Zoom', ...
+        'Callback', @(~,~) togglePanZoom(fig));
+
+    uicontrol(fig, 'Style', 'pushbutton', ...
+        'Units', 'normalized', 'Position', [0.65 0.02 0.13 0.06], ...
+        'FontSize', 11, 'String', 'Reset Zoom', ...
+        'Callback', @(~,~) resetView(ax, fullXLim, fullYLim));
+
+    colors = {[0.15 0.65 1], [1 0.45 0.15]};
+    titleColors = {[0.1 0.45 0.85], [0.85 0.35 0.05]};
+    rois = zeros(2, 4);
+
+    for k = 1:2
+        if ~isvalid(fig)
+            error('runImageCheck:Cancelled', 'ROI selection window was closed.');
+        end
+
+        % Let user zoom/pan freely before drawing
+        zoom(fig, 'on');
+        btnDraw.String = sprintf('Draw Region %d', k);
+        btnDraw.Enable = 'on';
+        title(ax, sprintf('Step %d/2: Zoom/pan to Region %d, then click "Draw Region %d"', k, k, k), ...
+            'FontWeight', 'bold', 'Color', titleColors{k});
+
+        uiwait(fig);
+        if ~isvalid(fig)
+            error('runImageCheck:Cancelled', 'ROI selection window was closed.');
+        end
+
+        % Switch to ROI drawing + fine handle adjustment
+        zoom(fig, 'off');
+        pan(fig, 'off');
+        btnDraw.Enable = 'off';
+        title(ax, sprintf('Drag Region %d (adjust handles if needed, then double-click box to confirm)', k), ...
+            'FontWeight', 'bold', 'Color', titleColors{k});
+
+        r = drawrectangle(ax, 'Color', colors{k}, 'Label', sprintf('Region %d', k));
+        if ~isvalid(r) || isempty(r.Position) || any(r.Position(3:4) < 4)
+            if isvalid(fig), close(fig); end
+            error('runImageCheck:InvalidROI', 'Region %d selection was cancelled or too small.', k);
+        end
+
+        wait(r); % Double-click ROI to confirm after optional handle tweaks
+        if ~isvalid(r) || any(r.Position(3:4) < 4)
+            if isvalid(fig), close(fig); end
+            error('runImageCheck:InvalidROI', 'Region %d selection was cancelled or too small.', k);
+        end
+
+        rois(k, :) = r.Position;
+        r.InteractionsAllowed = 'none';
+
+        if k == 1
+            resetView(ax, fullXLim, fullYLim);
+        end
     end
 
-    title(ax, 'Click and drag Region 2', 'FontWeight', 'bold', 'Color', [0.85 0.35 0.05]);
-    r2 = drawrectangle(ax, 'Color', [1 0.45 0.15], 'Label', 'Region 2');
-    if ~isvalid(r2) || isempty(r2.Position) || any(r2.Position(3:4) < 4)
-        if isvalid(fig), close(fig); end
-        error('runImageCheck:InvalidROI', 'Region 2 selection was cancelled or too small.');
-    end
+    crop1 = imcrop(fullIm, rois(1, :));
+    crop2 = imcrop(fullIm, rois(2, :));
+    if isvalid(fig), close(fig); end
+end
 
-    rois = [r1.Position; r2.Position];
-    crop1 = imcrop(fullIm, r1.Position);
-    crop2 = imcrop(fullIm, r2.Position);
-    close(fig);
+function togglePanZoom(fig)
+    z = zoom(fig);
+    if strcmp(z.Enable, 'on')
+        zoom(fig, 'off');
+        pan(fig, 'on');
+    else
+        pan(fig, 'off');
+        zoom(fig, 'on');
+    end
+end
+
+function resetView(ax, xL, yL)
+    if isvalid(ax)
+        xlim(ax, xL);
+        ylim(ax, yL);
+    end
 end
