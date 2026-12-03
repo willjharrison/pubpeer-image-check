@@ -99,7 +99,8 @@ function reportPaths = generateReport(results, controls, name1, name2, outDir)
     ylim(axWhole, [0 1.08]);
     xlim(axWhole, [0.4 3.6]);
     xticks(axWhole, 1:3);
-    xticklabels(axWhole, {'Non-Match\newline(Blobs+Noise)', 'Candidate\newline(ROI 1 vs 2)', 'Match Ctrl\newline(Contrast+Noise)'});
+    xticklabels(axWhole, {'Non-Match', 'Candidate', 'Match Ctrl'});
+    xtickangle(axWhole, 0);
     ylabel(axWhole, 'Shift-Invariant Similarity (0–1)');
     title(axWhole, sprintf('Whole-Image Similarity (mean %s SD)', pm), 'FontWeight', 'bold', 'FontSize', 11);
     grid(axWhole, 'on');
@@ -131,7 +132,7 @@ function reportPaths = generateReport(results, controls, name1, name2, outDir)
     xlabel(axSF, 'Spatial Frequency Band (cycles / padded image)');
     ylabel(axSF, 'Shift-Invariant Similarity (0–1)');
     title(axSF, 'Similarity by Spatial Frequency Band', 'FontWeight', 'bold', 'FontSize', 11);
-    legend(axSF, 'Location', 'southwest', 'FontSize', 8.5);
+    legend(axSF, 'Location', 'northeast', 'FontSize', 8.5);
     grid(axSF, 'on');
     box(axSF, 'off');
     axSF.Toolbar = [];
