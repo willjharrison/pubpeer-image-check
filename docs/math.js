@@ -595,8 +595,15 @@ export async function runControlsJS(res, nIter = 100, onProgress = null) {
 export const ORIENTATIONS_DEG = [0, 45, 90, 135];
 
 export const WEIGHT_PRESETS = {
+  info: {
+    label: 'Information-Weighted (Auto)',
+    desc: 'Automatically weights each Ori × SF cell by control discriminability d′ × energy surprisal √(−log₂ p)',
+    isAutoInfo: true,
+    wholeWeight: 0.0,
+    sfWeights: [0.20, 0.20, 0.20, 0.20, 0.20],
+  },
   structure: {
-    label: 'Structure-Weighted (default)',
+    label: 'Structure-Weighted',
     desc: 'Emphasizes mid-SF contour/shape bands (25% whole + 75% Ori-SF)',
     wholeWeight: 0.25,
     sfWeights: [0.10, 0.25, 0.35, 0.22, 0.08],
@@ -667,10 +674,71 @@ export function computeBandWeightedScore(wholeScore, sfOriWeighted, presetKey = 
   return { oriSFScore, weightedOverall };
 }
 
+// Compute 4x5 automated information-theoretic weights: d'(o,s) * sqrt(-log2(p(o,s)))
+export function computeInfoWeightMatrix(advRes, advCtrl) {
+  const nOris = advRes.orientations.length;
+  const nSFs = advRes.bandResults.length;
+  const pMean = advRes.subBandProb; // [nOris][nSFs]
+  const rawW = Array.from({ length: nOris }, () => new Float64Array(nSFs));
+  const dPrimeMat = Array.from({ length: nOris }, () => new Float64Array(nSFs));
+  let totalW = 0;
+
+  for (let o = 0; o < nOris; o++) {
+    for (let s = 0; s < nSFs; s++) {
+      const mVals = advCtrl.matchSamples.map((smp) => smp.mat[o][s]);
+      const nVals = advCtrl.nonMatchSamples.map((smp) => smp.mat[o][s]);
+      const muM = meanOf(mVals);
+      const sdM = stdOf(mVals);
+      const muN = meanOf(nVals);
+      const sdN = stdOf(nVals);
+
+      // Capped Fisher d' with small variance floor (0.05^2) to prevent zero-SD blowup
+      const pooledSD = Math.sqrt(0.5 * (sdM * sdM + sdN * sdN) + 0.0025);
+      const dp = Math.max(0, (muM - muN) / pooledSD);
+      dPrimeMat[o][s] = dp;
+
+      // Energy surprisal: de-weights dominant generic low-SF cardinal bands
+      const p = Math.max(pMean[o][s], 1e-4);
+      const surprisal = Math.sqrt(-Math.log2(p));
+      const w = dp * surprisal;
+      rawW[o][s] = w;
+      totalW += w;
+    }
+  }
+
+  const normW = Array.from({ length: nOris }, () => new Float64Array(nSFs));
+  const fallback = 1 / (nOris * nSFs);
+  for (let o = 0; o < nOris; o++) {
+    for (let s = 0; s < nSFs; s++) {
+      normW[o][s] = totalW > 1e-12 ? rawW[o][s] / totalW : fallback;
+    }
+  }
+
+  // Marginal SF weights (sum across orientations) for table display
+  const sfMarginalWeights = new Float64Array(nSFs);
+  for (let s = 0; s < nSFs; s++) {
+    let acc = 0;
+    for (let o = 0; o < nOris; o++) acc += normW[o][s];
+    sfMarginalWeights[s] = acc;
+  }
+
+  return { weightMatrix: normW, dPrimeMat, sfMarginalWeights };
+}
+
+export function scoreMatrixWithWeights(mat, weightMatrix) {
+  let acc = 0;
+  for (let o = 0; o < mat.length; o++) {
+    for (let s = 0; s < mat[o].length; s++) {
+      acc += weightMatrix[o][s] * mat[o][s];
+    }
+  }
+  return acc;
+}
+
 export function compareImagesAdvancedJS(lum1, lum2, opts = {}) {
   const nFreqs = opts.nFreqs ?? 5;
   const maxShiftFrac = opts.maxShiftFrac ?? 0.25;
-  const maxWorkDim = opts.maxWorkDim ?? 160; // Slightly tighter cap keeps 20 sub-bands x 50 controls snappy
+  const maxWorkDim = opts.maxWorkDim ?? 160;
 
   const base = compareImagesJS(lum1, lum2, { nFreqs, maxShiftFrac, maxWorkDim });
   const { I1, I2, W, H, _ctx } = base;
@@ -680,8 +748,7 @@ export function compareImagesAdvancedJS(lum1, lum2, opts = {}) {
   const oriBW = 45;
   const nOris = ORIENTATIONS_DEG.length;
 
-  // Precompute unshifted (ori, sf) sub-band filters
-  const subFiltsUnshifted = []; // [o][s]
+  const subFiltsUnshifted = [];
   const oriFiltsUnshifted = ORIENTATIONS_DEG.map((deg) => {
     const ctr = deg - 90;
     const f = bipolarRaisedCosLinear(angDist, ctr, ctr - oriBW);
@@ -700,7 +767,6 @@ export function compareImagesAdvancedJS(lum1, lum2, opts = {}) {
     subFiltsUnshifted.push(row);
   }
 
-  // FFT of padded mean-centered I1 and I2
   const mu1 = meanOf(I1), mu2 = meanOf(I2);
   const zm1 = new Float64Array(I1.length), zm2 = new Float64Array(I2.length);
   for (let i = 0; i < I1.length; i++) { zm1[i] = I1[i] - mu1; zm2[i] = I2[i] - mu2; }
@@ -713,9 +779,11 @@ export function compareImagesAdvancedJS(lum1, lum2, opts = {}) {
 
   const B1_sub = Array.from({ length: nOris }, () => new Array(nFreqs));
   const B1_energy = Array.from({ length: nOris }, () => new Float64Array(nFreqs));
+  const B2_energy = Array.from({ length: nOris }, () => new Float64Array(nFreqs));
   const oriSFMatrix = Array.from({ length: nOris }, () => new Float64Array(nFreqs));
   const oriEnergy = Array.from({ length: nOris }, () => new Float64Array(nFreqs));
 
+  let totalE1 = 0, totalE2 = 0;
   for (let o = 0; o < nOris; o++) {
     for (let s = 0; s < nFreqs; s++) {
       const filt = subFiltsUnshifted[o][s];
@@ -726,12 +794,31 @@ export function compareImagesAdvancedJS(lum1, lum2, opts = {}) {
       let e1 = 0, e2 = 0;
       for (let i = 0; i < b1.length; i++) { e1 += b1[i] * b1[i]; e2 += b2[i] * b2[i]; }
       B1_energy[o][s] = e1;
+      B2_energy[o][s] = e2;
+      totalE1 += e1;
+      totalE2 += e2;
       oriEnergy[o][s] = e1 + e2;
       oriSFMatrix[o][s] = Math.max(0, peakNormXCorr(b1, b2, W, H, maxShiftFrac).peakR);
     }
   }
 
-  // Energy-weighted orientation average within each SF band
+  // Information-theoretic stimulus uniqueness: Shannon entropy of Ori x SF energy distribution
+  const subBandProb = Array.from({ length: nOris }, () => new Float64Array(nFreqs));
+  let shannonBits = 0;
+  const nTotalBands = nOris * nFreqs;
+  for (let o = 0; o < nOris; o++) {
+    for (let s = 0; s < nFreqs; s++) {
+      const pA = totalE1 > 1e-12 ? B1_energy[o][s] / totalE1 : 1 / nTotalBands;
+      const pB = totalE2 > 1e-12 ? B2_energy[o][s] / totalE2 : 1 / nTotalBands;
+      const p = 0.5 * (pA + pB);
+      subBandProb[o][s] = p;
+      if (p > 1e-12) shannonBits -= p * Math.log2(p);
+    }
+  }
+  const uniquenessNorm = shannonBits / Math.log2(nTotalBands); // [0, 1]
+  const effectiveBands = Math.pow(2, shannonBits);             // [1, 20]
+
+  // Energy-weighted orientation average within each SF band (for preset modes)
   const sfOriWeighted = new Float64Array(nFreqs);
   for (let s = 0; s < nFreqs; s++) {
     let eSum = 0;
@@ -749,8 +836,12 @@ export function compareImagesAdvancedJS(lum1, lum2, opts = {}) {
   return {
     ...base,
     orientations: ORIENTATIONS_DEG,
-    oriSFMatrix,       // [nOris][nFreqs]
-    sfOriWeighted,     // [nFreqs]
+    oriSFMatrix,
+    sfOriWeighted,
+    subBandProb,
+    shannonBits,
+    uniquenessNorm,
+    effectiveBands,
     oriSFScore,
     weightedOverall,
     _advCtx: {
@@ -861,13 +952,31 @@ export async function runAdvancedControlsJS(advRes, nIter = 50, onProgress = nul
   };
 }
 
-export function summarizeAdvancedControls(advCtrl, presetKey = 'structure') {
+export function summarizeAdvancedControls(advRes, advCtrl, presetKey = 'info') {
+  const preset = WEIGHT_PRESETS[presetKey] || WEIGHT_PRESETS.info;
+  const infoInfo = computeInfoWeightMatrix(advRes, advCtrl);
+
+  const scoreSample = (s) => {
+    if (preset.isAutoInfo) {
+      const sc = scoreMatrixWithWeights(s.mat, infoInfo.weightMatrix);
+      return { oriSFScore: sc, weightedOverall: sc };
+    }
+    return computeBandWeightedScore(s.whole, s.sfOriW, presetKey);
+  };
+
+  const candScored = preset.isAutoInfo
+    ? {
+        oriSFScore: scoreMatrixWithWeights(advRes.oriSFMatrix, infoInfo.weightMatrix),
+        weightedOverall: scoreMatrixWithWeights(advRes.oriSFMatrix, infoInfo.weightMatrix),
+      }
+    : computeBandWeightedScore(advRes.peakXCorr, advRes.sfOriWeighted, presetKey);
+
   const summarize = (samples) => {
-    const n = samples.length;
     const nFreqs = samples[0].sfOriW.length;
     const wholeArr = samples.map((s) => s.whole);
-    const weightedArr = samples.map((s) => computeBandWeightedScore(s.whole, s.sfOriW, presetKey).weightedOverall);
-    const oriSFArr = samples.map((s) => computeBandWeightedScore(s.whole, s.sfOriW, presetKey).oriSFScore);
+    const scored = samples.map(scoreSample);
+    const weightedArr = scored.map((x) => x.weightedOverall);
+    const oriSFArr = scored.map((x) => x.oriSFScore);
     const sfMean = [];
     const sfSD = [];
     for (let k = 0; k < nFreqs; k++) {
@@ -889,6 +998,8 @@ export function summarizeAdvancedControls(advCtrl, presetKey = 'structure') {
 
   return {
     N: advCtrl.N,
+    candidate: candScored,
+    infoWeights: infoInfo,
     match: summarize(advCtrl.matchSamples),
     nonMatch: summarize(advCtrl.nonMatchSamples),
     matchExample: advCtrl.matchExample,

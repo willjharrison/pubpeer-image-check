@@ -430,7 +430,7 @@ function heatColor(v) {
   return 'rgb(250,214,48)';
 }
 
-function drawHeatmap(canvas, advRes) {
+function drawHeatmap(canvas, advRes, weightMatrix = null) {
   const { ctx, w, h } = prepChartCanvas(canvas);
   const pad = { top: 18, right: 14, bottom: 44, left: 48 };
   const pw = w - pad.left - pad.right;
@@ -449,11 +449,21 @@ function drawHeatmap(canvas, advRes) {
       ctx.fillStyle = heatColor(val);
       ctx.fillRect(x + 1, y + 1, cellW - 2, cellH - 2);
 
-      ctx.fillStyle = val > 0.52 && val < 0.88 ? '#ffffff' : '#1f2328';
-      ctx.font = 'bold 11px -apple-system, sans-serif';
+      const textCol = val > 0.52 && val < 0.88 ? '#ffffff' : '#1f2328';
+      ctx.fillStyle = textCol;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(val.toFixed(2), x + cellW / 2, y + cellH / 2);
+      if (weightMatrix) {
+        ctx.font = 'bold 11px -apple-system, sans-serif';
+        ctx.fillText(val.toFixed(2), x + cellW / 2, y + cellH / 2 - 6);
+        ctx.font = '9px -apple-system, sans-serif';
+        ctx.globalAlpha = 0.82;
+        ctx.fillText(`w=${Math.round(weightMatrix[o][s] * 100)}%`, x + cellW / 2, y + cellH / 2 + 8);
+        ctx.globalAlpha = 1;
+      } else {
+        ctx.font = 'bold 11px -apple-system, sans-serif';
+        ctx.fillText(val.toFixed(2), x + cellW / 2, y + cellH / 2);
+      }
     }
   }
 
@@ -619,33 +629,46 @@ function renderAdvancedReport() {
   const { advRes, advCtrl } = lastState;
   const key = weightPreset.value;
   const preset = WEIGHT_PRESETS[key];
-  const { oriSFScore, weightedOverall } = computeBandWeightedScore(advRes.peakXCorr, advRes.sfOriWeighted, key);
-  const summary = summarizeAdvancedControls(advCtrl, key);
+  const summary = summarizeAdvancedControls(advRes, advCtrl, key);
+  const { weightedOverall } = summary.candidate;
+  const wMat = preset.isAutoInfo ? summary.infoWeights.weightMatrix : null;
+  const sfWeightsToShow = preset.isAutoInfo
+    ? Array.from(summary.infoWeights.sfMarginalWeights)
+    : preset.sfWeights;
 
   reportSection.classList.add('visible');
 
+  // Stimulus Uniqueness (Shannon entropy of Ori x SF contrast energy)
+  const u = advRes.uniquenessNorm;
+  const kEff = advRes.effectiveBands;
+  const uTier = u < 0.45 ? 'Low — generic' : u < 0.70 ? 'Moderate' : 'High — distinctive';
+  const uClass = u < 0.45 ? 'nonmatch' : u < 0.70 ? '' : 'match';
+
   summaryPills.innerHTML = `
-    <span class="pill cand">Band-Weighted: ${weightedOverall.toFixed(3)}</span>
+    <span class="pill cand">${preset.isAutoInfo ? 'Info-Weighted' : 'Band-Weighted'}: ${weightedOverall.toFixed(3)}</span>
     <span class="pill">Whole-Image: ${advRes.peakXCorr.toFixed(3)}</span>
-    <span class="pill">Ori-SF Only: ${oriSFScore.toFixed(3)}</span>
     <span class="pill match">Match Ctrl: ${summary.match.weightedMean.toFixed(3)} ± ${summary.match.weightedSD.toFixed(3)} (n=${summary.N})</span>
     <span class="pill nonmatch">Non-Match Ctrl: ${summary.nonMatch.weightedMean.toFixed(3)} ± ${summary.nonMatch.weightedSD.toFixed(3)} (n=${summary.N})</span>
+    <span class="pill ${uClass}">Stimulus Uniqueness: ${u.toFixed(2)} (${uTier}, ${kEff.toFixed(1)}/20 active bands)</span>
   `;
 
-  weightExplain.textContent = `${preset.label}: ${preset.desc}. SF weights = [${preset.sfWeights.map((w) => w.toFixed(2)).join(', ')}].`;
+  const uAdvice = u < 0.45
+    ? ' Low Shannon entropy indicates energy is concentrated in a few coarse bands—even distinct blots can look broadly similar, so rely on the high-weight mid/oblique sub-bands.'
+    : '';
+  weightExplain.textContent = `${preset.label}: ${preset.desc}. Marginal SF weights = [${sfWeightsToShow.map((w) => w.toFixed(2)).join(', ')}].${uAdvice}`;
 
   drawGrayToCanvas(cvRoi1, advRes.I1, advRes.W, advRes.H);
   drawGrayToCanvas(cvRoi2, advRes.I2, advRes.W, advRes.H);
   drawRGBAToCanvas(cvOverlap, makeOverlapRGB(advRes.I1, advRes.I2, advRes.W, advRes.H), advRes.W, advRes.H);
 
   drawWeightedBarChart(cvWeightedChart, weightedOverall, summary);
-  drawHeatmap(cvHeatmap, advRes);
+  drawHeatmap(cvHeatmap, advRes, wMat);
   drawOriSfChart(cvOriSfChart, advRes, summary);
 
   metricsBody.innerHTML = advRes.bandResults.map((b, s) => `
     <tr>
       <td>${b.label}</td>
-      <td>${preset.sfWeights[s].toFixed(2)}</td>
+      <td>${sfWeightsToShow[s].toFixed(2)}</td>
       <td>${advRes.oriSFMatrix[0][s].toFixed(3)}</td>
       <td>${advRes.oriSFMatrix[1][s].toFixed(3)}</td>
       <td>${advRes.oriSFMatrix[2][s].toFixed(3)}</td>
@@ -662,8 +685,8 @@ btnDownloadPng.addEventListener('click', () => {
   if (!lastState) return;
   const { advRes, advCtrl } = lastState;
   const key = weightPreset.value;
-  const { weightedOverall } = computeBandWeightedScore(advRes.peakXCorr, advRes.sfOriWeighted, key);
-  const summary = summarizeAdvancedControls(advCtrl, key);
+  const summary = summarizeAdvancedControls(advRes, advCtrl, key);
+  const { weightedOverall } = summary.candidate;
 
   const out = document.createElement('canvas');
   out.width = 1440; out.height = 820;
