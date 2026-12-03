@@ -43,27 +43,31 @@ function results = runImageCheck(varargin)
         fprintf('\nComparing:\n  1) %s\n  2) %s\n', name1, name2);
     end
 
-    % Main candidate comparison
+    % Main candidate comparison + dual benchmark controls
     results = compareImages(im1, im2, opts{:});
     results.ROIs = rois;
-    reportPaths = generateReport(results, name1, name2, fullfile(repoDir, 'reports'));
+
+    controls = runControls(results, 15);
+    results.Controls = controls;
+
+    reportPaths = generateReport(results, controls, name1, name2, fullfile(repoDir, 'reports'));
     results.ReportPaths = reportPaths;
 
-    % Rotated control comparison (180-deg rotated Region/Image 2)
-    im2Rot = rot90(im2, 2);
-    control = compareImages(im1, im2Rot, opts{:}, 'AlignImages', false);
-    results.RotatedControl = control;
+    fprintf('\n--- Whole-Image Similarity (0 to 1) ---\n');
+    fprintf('  Candidate (ROI 1 vs 2):  %.4f  (SSIM: %.4f, shift: dy=%d, dx=%d px)\n', ...
+        max(0, results.PeakXCorr), results.SSIM, results.BestShift(1), results.BestShift(2));
+    fprintf('  Match Control (ceiling): %.4f +/- %.4f  (same + contrast + HP noise)\n', ...
+        controls.Match.WholeMean, controls.Match.WholeSD);
+    fprintf('  Non-Match Ctrl (floor):  %.4f +/- %.4f  (LP random blobs + HP noise)\n\n', ...
+        controls.NonMatch.WholeMean, controls.NonMatch.WholeSD);
 
-    fprintf('\n--- Global Similarity (Candidate vs. 180-deg Rotated Control) ---\n');
-    fprintf('  Peak XCorr (shift-inv): %.4f  (control: %.4f)  [shift: dy=%d, dx=%d px]\n', ...
-        results.PeakXCorr, control.PeakXCorr, results.BestShift(1), results.BestShift(2));
-    fprintf('  SSIM:                   %.4f  (control: %.4f)\n', results.SSIM, control.SSIM);
-    fprintf('  MS-SSIM:                %.4f  (control: %.4f)\n', results.MS_SSIM, control.MS_SSIM);
-    fprintf('  Zero-shift Pearson r:   %.4f  (control: %.4f)\n\n', results.PearsonCorr, control.PearsonCorr);
-
-    summaryTable = results.BandTable;
-    summaryTable.Control_PeakXCorr = control.BandTable.PeakXCorr;
-    summaryTable.Control_SSIM = control.BandTable.SSIM_Structural;
+    summaryTable = table( ...
+        results.BandTable.Band, ...
+        results.BandTable.CenterFreq_cpi, ...
+        max(0, results.BandTable.PeakXCorr), ...
+        controls.Match.BandMean, ...
+        controls.NonMatch.BandMean, ...
+        'VariableNames', {'Band', 'CenterFreq_cpi', 'Candidate', 'MatchCtrl', 'NonMatchCtrl'});
     disp(summaryTable);
 
     fprintf('Saved report:\n  Figure:   %s\n  Markdown: %s\n\n', ...
